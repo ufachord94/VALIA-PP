@@ -1,0 +1,69 @@
+name: Vox Entry plugin build
+
+on:
+  push:
+    paths:
+      - "vox-entry/**"
+      - ".github/workflows/vox-entry.yml"
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S vox-entry -B build -G "Visual Studio 17 2022" -A x64 -DVOX_BUILD_CLI=OFF
+      - name: Build VST3 + Standalone
+        run: cmake --build build --config Release --target VoxEntry_VST3 VoxEntry_Standalone --parallel
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item -Recurse "build/VoxEntry_artefacts/Release/VST3/Vox Entry.vst3" dist/
+          Copy-Item "build/VoxEntry_artefacts/Release/Standalone/Vox Entry.exe" dist/
+          Copy-Item vox-entry/README.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoxEntry-Windows
+          path: dist
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S vox-entry -B build -G Xcode -DVOX_BUILD_CLI=OFF -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+      - name: Build VST3 + AU + Standalone
+        run: cmake --build build --config Release --target VoxEntry_VST3 VoxEntry_AU VoxEntry_Standalone -- -quiet
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp -R "build/VoxEntry_artefacts/Release/VST3/Vox Entry.vst3" dist/
+          cp -R "build/VoxEntry_artefacts/Release/AU/Vox Entry.component" dist/
+          cp -R "build/VoxEntry_artefacts/Release/Standalone/Vox Entry.app" dist/
+          cp vox-entry/README.md dist/
+          cd dist && zip -qry ../VoxEntry-macOS.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoxEntry-macOS
+          path: VoxEntry-macOS.zip
+
+  linux-dsp-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deps
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev libgl1-mesa-dev espeak-ng
+      - name: Build CLI + VST3
+        run: |
+          cmake -S vox-entry -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target VoxEntryCli VoxEntry_VST3 --parallel
+      - name: Render every mode
+        run: |
+          espeak-ng -s 120 -w tts.wav "Hey. pick up the phone, baby"
+          ./build/VoxEntryCli_artefacts/Release/VoxEntryCli tts.wav renders 140
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoxEntry-test-renders
+          path: renders
