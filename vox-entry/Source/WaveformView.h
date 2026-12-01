@@ -35,11 +35,15 @@ private:
     juce::Range<int> dragOrigSel;
 
     std::vector<float> peaks;      // min/max pairs per pixel
-    juce::String cacheKey;
+    juce::String cacheKey, frameKey;
+    juce::Image waveLayer, frameLayer;   // cached neon layers (rendered at physical resolution)
 
     juce::Rectangle<float> waveArea() const { return getLocalBounds().toFloat().reduced (14.0f, 26.0f); }
     void computePeaks (const juce::AudioBuffer<float>&, int numSamples, int width);
-    void drawWave (juce::Graphics&, juce::Rectangle<float>, juce::Colour top, juce::Colour bottom) const;
+    juce::Path wavePath (juce::Rectangle<float>) const;
+    void drawWave (juce::Graphics&, juce::Rectangle<float>, juce::Colour top, juce::Colour bottom, bool realGlow) const;
+    juce::Image renderLayer (float scale, std::function<void (juce::Graphics&)> painter) const;
+    void drawFrame (juce::Graphics&, float scale);
     int xToSample (float x) const;
     float sampleToX (int s) const;
     int viewLength() const;

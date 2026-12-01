@@ -106,6 +106,15 @@ private:
     double lastBpm = 0.0;
     bool captureUi = false;
     juce::String transientStatus;
+
+    // neon / LED rendering
+    juce::Image bgCache;
+    juce::String bgKey;
+    float ledPhase = 0.0f;
+    void renderBackground (juce::Graphics&, float scale);
+    void paintLeds (juce::Graphics&);
+    juce::Array<juce::Rectangle<int>> ledAreas() const;
+    float settingsLineY() const { return (float) panels[0]->getY() - 20.0f; }
     juce::uint32 transientUntil = 0;
 
     void parameterChanged (const juce::String&, float) override;

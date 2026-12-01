@@ -54,54 +54,111 @@ void WaveformView::computePeaks (const juce::AudioBuffer<float>& b, int numSampl
     }
 }
 
-void WaveformView::drawWave (juce::Graphics& g, juce::Rectangle<float> a, juce::Colour top, juce::Colour bottom) const
+juce::Path WaveformView::wavePath (juce::Rectangle<float> a) const
 {
+    juce::Path p;
     const int w = (int) peaks.size() / 2;
-    if (w < 2) return;
+    if (w < 2) return p;
 
     float norm = 0.0f;
     for (auto v : peaks) norm = juce::jmax (norm, std::abs (v));
-    norm = norm > 1.0e-5f ? 0.95f / norm : 1.0f;
+    norm = norm > 1.0e-5f ? 0.92f / norm : 1.0f;
 
     const float mid = a.getCentreY(), half = a.getHeight() * 0.5f;
-    juce::Path p;
     p.startNewSubPath (a.getX(), mid);
     for (int i = 0; i < w; ++i)
-        p.lineTo (a.getX() + (float) i, mid - juce::jmax (0.5f, peaks[(size_t) i * 2 + 1] * norm * half));
+        p.lineTo (a.getX() + (float) i, mid - juce::jmax (0.6f, peaks[(size_t) i * 2 + 1] * norm * half));
     for (int i = w - 1; i >= 0; --i)
-        p.lineTo (a.getX() + (float) i, mid - juce::jmin (-0.5f, peaks[(size_t) i * 2] * norm * half));
+        p.lineTo (a.getX() + (float) i, mid - juce::jmin (-0.6f, peaks[(size_t) i * 2] * norm * half));
     p.closeSubPath();
+    return p;
+}
 
-    g.setColour (top.withAlpha (0.25f));
-    g.strokePath (p, juce::PathStrokeType (3.0f));
-    juce::ColourGradient grad (top, a.getX(), a.getY(), bottom, a.getRight(), a.getBottom(), false);
+void WaveformView::drawWave (juce::Graphics& g, juce::Rectangle<float> a, juce::Colour top, juce::Colour bottom, bool realGlow) const
+{
+    const auto p = wavePath (a);
+    if (p.isEmpty()) return;
+
+    if (realGlow)
+    {
+        led::glowFill (g, p, top.withAlpha (0.95f), 14);   // wide neon bloom
+        led::glowFill (g, p, bottom.withAlpha (0.9f), 5);  // tight inner bloom
+    }
+    else
+    {
+        for (int i = 3; i >= 1; --i)
+        {
+            g.setColour (top.withAlpha (0.10f * (float) (4 - i)));
+            g.strokePath (p, juce::PathStrokeType ((float) i * 3.0f));
+        }
+    }
+    // white-hot core fading to the accent at the edges (like a lit LED strip)
+    juce::ColourGradient grad (bottom, a.getX(), a.getY(), bottom, a.getX(), a.getBottom(), false);
+    grad.addColour (0.35, juce::Colours::white);
     grad.addColour (0.5, juce::Colours::white);
+    grad.addColour (0.65, juce::Colours::white);
     g.setGradientFill (grad);
     g.fillPath (p);
+}
+
+juce::Image WaveformView::renderLayer (float scale, std::function<void (juce::Graphics&)> painter) const
+{
+    juce::Image img (juce::Image::ARGB, juce::jmax (1, juce::roundToInt (getWidth() * scale)),
+                     juce::jmax (1, juce::roundToInt (getHeight() * scale)), true);
+    juce::Graphics ig (img);
+    ig.addTransform (juce::AffineTransform::scale (scale));
+    painter (ig);
+    return img;
+}
+
+void WaveformView::drawFrame (juce::Graphics& g, float scale)
+{
+    const auto& th = lnf.theme;
+    const juce::String key = juce::String (getWidth()) + "x" + juce::String (getHeight()) + "_" + th.accent.toString() + "_" + juce::String (scale);
+    if (key != frameKey || frameLayer.isNull())
+    {
+        frameKey = key;
+        frameLayer = renderLayer (scale, [this, &th] (juce::Graphics& fg)
+        {
+            auto bounds = getLocalBounds().toFloat().reduced (2.0f);
+            juce::ColourGradient bg (juce::Colour (0xb0000000), bounds.getX(), bounds.getY(),
+                                     th.bgBottom.withAlpha (0.65f), bounds.getRight(), bounds.getBottom(), false);
+            fg.setGradientFill (bg);
+            fg.fillRoundedRectangle (bounds, 12.0f);
+
+            // inner glow along the edges (LED rim)
+            juce::Path rim;
+            rim.addRoundedRectangle (bounds, 12.0f);
+            {
+                juce::Graphics::ScopedSaveState ss (fg);
+                fg.reduceClipRegion (rim);
+                led::glowStroke (fg, rim, th.accent.withAlpha (0.9f), 16, 3.0f);
+            }
+
+            juce::Random rng (42);
+            for (int i = 0; i < 46; ++i)
+            {
+                const float x = bounds.getX() + rng.nextFloat() * bounds.getWidth();
+                const float y = bounds.getY() + rng.nextFloat() * bounds.getHeight();
+                fg.setColour (juce::Colours::white.withAlpha (0.08f + 0.3f * rng.nextFloat()));
+                fg.fillEllipse (x, y, 1.6f, 1.6f);
+            }
+
+            fg.setColour (th.accentHi.withAlpha (0.9f));
+            fg.drawRoundedRectangle (bounds, 12.0f, 1.3f);
+            led::streak (fg, bounds.getX() + 30, bounds.getRight() - 30, bounds.getY() + 0.5f, th.accentHi, 0.8f, 8.0f);
+            led::streak (fg, bounds.getX() + 60, bounds.getRight() - 60, bounds.getBottom() - 0.5f, th.accentHi, 0.6f, 8.0f);
+        });
+    }
+    g.setOpacity (1.0f);
+    g.drawImage (frameLayer, getLocalBounds().toFloat());
 }
 
 void WaveformView::paint (juce::Graphics& g)
 {
     const auto& th = lnf.theme;
-    auto bounds = getLocalBounds().toFloat().reduced (1.0f);
-
-    // panel
-    juce::ColourGradient bg (juce::Colour (0x99000000), bounds.getX(), bounds.getY(),
-                             th.bgBottom.withAlpha (0.6f), bounds.getRight(), bounds.getBottom(), false);
-    g.setGradientFill (bg);
-    g.fillRoundedRectangle (bounds, 12.0f);
-    g.setColour (th.accent.withAlpha (0.45f));
-    g.drawRoundedRectangle (bounds, 12.0f, 1.3f);
-
-    // a few twinkles like a night sky
-    juce::Random rng (42);
-    for (int i = 0; i < 40; ++i)
-    {
-        const float x = bounds.getX() + rng.nextFloat() * bounds.getWidth();
-        const float y = bounds.getY() + rng.nextFloat() * bounds.getHeight();
-        g.setColour (juce::Colours::white.withAlpha (0.08f + 0.25f * rng.nextFloat()));
-        g.fillEllipse (x, y, 1.6f, 1.6f);
-    }
+    const float scale = juce::jlimit (1.0f, 3.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    drawFrame (g, scale);
 
     const auto a = waveArea();
     g.setColour (juce::Colours::white.withAlpha (0.08f));
@@ -111,24 +168,25 @@ void WaveformView::paint (juce::Graphics& g)
     g.setFont (VoxLookAndFeel::font (12.0f));
     auto header = getLocalBounds().reduced (14, 6).removeFromTop (16);
 
-    // ---- live capture
+    // ---- live capture (no cache, cheap glow)
     if (proc.isCapturing())
     {
         const int n = proc.getCapturedSamples();
         computePeaks (proc.getCaptureBuffer(), n, (int) a.getWidth());
-        drawWave (g, a, juce::Colour (0xffff5577), juce::Colour (0xffffb0c0));
+        cacheKey = {};
+        drawWave (g, a, juce::Colour (0xffff3b5c), juce::Colour (0xffff9db0), false);
         const bool blink = (juce::Time::getMillisecondCounter() / 400) % 2 == 0;
-        g.setColour (juce::Colour (0xffff3b5c).withAlpha (blink ? 1.0f : 0.4f));
-        g.drawText (juce::String (juce::CharPointer_UTF8 ("CAPTURING \xe2\x80\x94 play your vocal in the DAW, press STOP when done")),
-                    header, juce::Justification::centredLeft);
-        g.setColour (juce::Colours::white.withAlpha (0.75f));
+        led::dot (g, (float) header.getX() + 5.0f, (float) header.getCentreY(), 4.0f, juce::Colour (0xffff3b5c), blink);
+        g.setColour (juce::Colour (0xffff7088));
+        g.drawText ("REC  -  play your vocal in the DAW, press STOP when done", header.withTrimmedLeft (16), juce::Justification::centredLeft);
+        g.setColour (juce::Colours::white.withAlpha (0.8f));
         g.drawText (fmtTime (n / fs), header, juce::Justification::centredRight);
         return;
     }
 
     if (! proc.hasSource())
     {
-        g.setColour (juce::Colours::white.withAlpha (0.75f));
+        g.setColour (juce::Colours::white.withAlpha (0.85f));
         g.setFont (VoxLookAndFeel::font (16.0f));
         g.drawText ("Press CAPTURE and play your vocal", a.withTrimmedBottom (a.getHeight() * 0.3f), juce::Justification::centred);
         g.setFont (VoxLookAndFeel::font (12.0f, false));
@@ -137,14 +195,25 @@ void WaveformView::paint (juce::Graphics& g)
         return;
     }
 
+    const bool resultView = showResult && proc.hasResult();
+    const auto& buf = resultView ? proc.getResult().clip : proc.getSource();
+    const juce::Colour cTop = resultView ? th.accent : th.accentHi;
+    const juce::Colour cBottom = resultView ? th.accentHi : th.accent;
+    const juce::String key = juce::String (resultView ? "R" : "S") + juce::String (buf.getNumSamples()) + "_"
+                           + juce::String ((juce::pointer_sized_int) buf.getReadPointer (0)) + "_" + juce::String ((int) a.getWidth())
+                           + "_" + th.accent.toString() + "_" + juce::String (scale);
+    if (key != cacheKey || waveLayer.isNull())
+    {
+        computePeaks (buf, buf.getNumSamples(), (int) a.getWidth());
+        cacheKey = key;
+        waveLayer = renderLayer (scale, [&] (juce::Graphics& wg) { drawWave (wg, a, cTop, cBottom, true); });
+    }
+
     // ---- result view
-    if (showResult && proc.hasResult())
+    if (resultView)
     {
         const auto& res = proc.getResult();
         const int len = res.clip.getNumSamples();
-        const juce::String key = "R" + juce::String (len) + "_" + juce::String ((juce::pointer_sized_int) res.clip.getReadPointer (0))
-                               + "_" + juce::String ((int) a.getWidth());
-        if (key != cacheKey) { computePeaks (res.clip, len, (int) a.getWidth()); cacheKey = key; }
 
         // beat grid aligned to the word onset
         const double beat = proc.getTiming().noteToSamples (0.25);
@@ -155,20 +224,26 @@ void WaveformView::paint (juce::Graphics& g)
                 const double s = res.wordOffset + k * beat;
                 if (s < 0 || s > len) continue;
                 const float x = sampleToX ((int) s);
-                g.setColour (juce::Colours::white.withAlpha (k % 4 == 0 ? 0.16f : 0.06f));
+                g.setColour (th.accentHi.withAlpha (k % 4 == 0 ? 0.22f : 0.08f));
                 g.drawVerticalLine ((int) x, a.getY(), a.getBottom());
             }
         }
 
-        drawWave (g, a, th.accent, th.accentHi);
+        g.setOpacity (1.0f);
+        g.drawImage (waveLayer, getLocalBounds().toFloat());
 
         if (res.wordOffset > 0 && res.wordOffset <= len)
         {
             const float x = juce::jmin (sampleToX (res.wordOffset), a.getRight() - 1.0f);
+            for (int i = 3; i >= 1; --i)
+            {
+                g.setColour (th.accentHi.withAlpha (0.12f * (float) (4 - i)));
+                g.fillRect (x - (float) i * 1.5f, a.getY() - 6, (float) i * 3.0f, a.getHeight() + 12);
+            }
             g.setColour (juce::Colours::white);
-            g.drawVerticalLine ((int) x, a.getY() - 6, a.getBottom() + 6);
+            g.fillRect (x - 0.6f, a.getY() - 6, 1.2f, a.getHeight() + 12);
             g.setFont (VoxLookAndFeel::font (10.0f));
-            g.drawText ("WORD", juce::Rectangle<float> (x - 40, a.getBottom() + 4, 80, 14), juce::Justification::centred);
+            g.drawText ("WORD", juce::Rectangle<float> (x - 40, a.getBottom() + 5, 80, 14), juce::Justification::centred);
         }
 
         if (proc.isPlayingBack() && proc.isPlayingPreview())
@@ -176,7 +251,12 @@ void WaveformView::paint (juce::Graphics& g)
             const float x = sampleToX ((int) (proc.getPlaybackProgress() * res.preview.getNumSamples()));
             if (x <= a.getRight())
             {
-                g.setColour (th.accentHi);
+                for (int i = 3; i >= 1; --i)
+                {
+                    g.setColour (th.accentHi.withAlpha (0.15f * (float) (4 - i)));
+                    g.fillRect (x - (float) i * 2.0f, a.getY(), (float) i * 4.0f, a.getHeight());
+                }
+                g.setColour (juce::Colours::white);
                 g.fillRect (x - 1.0f, a.getY(), 2.0f, a.getHeight());
             }
         }
@@ -184,42 +264,52 @@ void WaveformView::paint (juce::Graphics& g)
         g.setFont (VoxLookAndFeel::font (12.0f));
         g.setColour (th.accentHi);
         g.drawText ("RESULT", header, juce::Justification::centredLeft);
-        g.setColour (juce::Colours::white.withAlpha (0.75f));
+        g.setColour (juce::Colours::white.withAlpha (0.8f));
         g.drawText ("clip " + fmtTime (len / fs), header, juce::Justification::centredRight);
         return;
     }
 
     // ---- source view with selection
-    const auto& src = proc.getSource();
-    const juce::String key = "S" + juce::String (src.getNumSamples()) + "_" + juce::String ((juce::pointer_sized_int) src.getReadPointer (0))
-                           + "_" + juce::String ((int) a.getWidth());
-    if (key != cacheKey) { computePeaks (src, src.getNumSamples(), (int) a.getWidth()); cacheKey = key; }
-
-    drawWave (g, a, th.accentHi, th.accent);
+    g.setOpacity (1.0f);
+        g.drawImage (waveLayer, getLocalBounds().toFloat());
 
     const auto sel = proc.selection;
     if (! sel.isEmpty())
     {
         const float x0 = sampleToX (sel.getStart()), x1 = sampleToX (sel.getEnd());
-        // dim outside
-        g.setColour (juce::Colour (0x77000000));
+        g.setColour (juce::Colour (0x88000000));
         g.fillRect (juce::Rectangle<float> (a.getX(), a.getY() - 8, x0 - a.getX(), a.getHeight() + 16));
         g.fillRect (juce::Rectangle<float> (x1, a.getY() - 8, a.getRight() - x1, a.getHeight() + 16));
 
         auto box = juce::Rectangle<float> (x0, a.getY() - 8, juce::jmax (2.0f, x1 - x0), a.getHeight() + 16);
-        g.setColour (juce::Colours::white.withAlpha (0.10f));
+        juce::ColourGradient fill (th.accent.withAlpha (0.28f), box.getX(), box.getY(), th.accent.withAlpha (0.10f), box.getX(), box.getBottom(), false);
+        g.setGradientFill (fill);
         g.fillRoundedRectangle (box, 4.0f);
-        g.setColour (th.accent.withAlpha (0.5f));
-        g.drawRoundedRectangle (box.expanded (2.0f), 5.0f, 3.0f);
+        led::rimGlow (g, box, 4.0f, th.accentHi, 2.2f, 5);
         g.setColour (juce::Colours::white);
-        g.drawRoundedRectangle (box, 4.0f, 1.6f);
+        g.drawRoundedRectangle (box, 4.0f, 1.8f);
         for (float hx : { x0, x1 })
+        {
+            led::rimGlow (g, { hx - 3.0f, box.getCentreY() - 12.0f, 6.0f, 24.0f }, 3.0f, th.accentHi, 2.0f, 3);
+            g.setColour (juce::Colours::white);
             g.fillRoundedRectangle (hx - 3.0f, box.getCentreY() - 12.0f, 6.0f, 24.0f, 3.0f);
+        }
+        if (box.getWidth() > 90)
+        {
+            g.setFont (VoxLookAndFeel::font (9.5f));
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            g.drawText ("SELECTED WORD", box.withHeight (16).translated (0, 3), juce::Justification::centred);
+        }
 
         if (proc.isPlayingBack() && ! proc.isPlayingPreview())
         {
             const float px = x0 + (x1 - x0) * (float) proc.getPlaybackProgress();
-            g.setColour (th.accentHi);
+            for (int i = 3; i >= 1; --i)
+            {
+                g.setColour (th.accentHi.withAlpha (0.15f * (float) (4 - i)));
+                g.fillRect (px - (float) i * 2.0f, a.getY(), (float) i * 4.0f, a.getHeight());
+            }
+            g.setColour (juce::Colours::white);
             g.fillRect (px - 1.0f, a.getY(), 2.0f, a.getHeight());
         }
     }
@@ -227,7 +317,7 @@ void WaveformView::paint (juce::Graphics& g)
     g.setFont (VoxLookAndFeel::font (12.0f));
     g.setColour (th.accentHi);
     g.drawText ("WORD  -  drag to select, click a word to auto-select", header, juce::Justification::centredLeft);
-    g.setColour (juce::Colours::white.withAlpha (0.75f));
+    g.setColour (juce::Colours::white.withAlpha (0.8f));
     g.drawText (fmtTime (sel.getStart() / fs) + " / " + fmtTime (sel.getLength() / fs), header, juce::Justification::centredRight);
 }
 

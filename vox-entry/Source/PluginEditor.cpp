@@ -127,17 +127,17 @@ void ControlPanel::resized()
             case Column::Kind::knob:
                 if (c.items.size() > 1)
                 {
-                    c.items[1]->setBounds (area.removeFromBottom (22).reduced (6, 0));
+                    c.items[1]->setBounds (area.removeFromBottom (28).reduced (4, 0));
                     area.removeFromBottom (2);
                 }
                 c.items[0]->setBounds (area);
                 break;
             case Column::Kind::combo:
-                c.items[0]->setBounds (area.withSizeKeepingCentre (area.getWidth() - 6, 28).translated (0, -14));
+                c.items[0]->setBounds (area.withSizeKeepingCentre (area.getWidth() - 4, 34).translated (0, -14));
                 break;
             case Column::Kind::toggles:
             {
-                const int bh = 28, gap = 8;
+                const int bh = 34, gap = 4;
                 const int total = (int) c.items.size() * bh + ((int) c.items.size() - 1) * gap;
                 auto stack = area.withSizeKeepingCentre (area.getWidth() - 6, total).translated (0, -10);
                 for (auto* it : c.items) { it->setBounds (stack.removeFromTop (bh)); stack.removeFromTop (gap); }
@@ -310,6 +310,24 @@ VoxEntryEditor::~VoxEntryEditor()
 //==============================================================================
 void VoxEntryEditor::paint (juce::Graphics& g)
 {
+    const float scale = juce::jlimit (1.0f, 3.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const juce::String key = juce::String (shownMode) + "_" + juce::String (getWidth()) + "x" + juce::String (getHeight())
+                           + "_" + juce::String (scale) + "_" + juce::String ((int) bpmLabel.isVisible());
+    if (key != bgKey || bgCache.isNull())
+    {
+        bgKey = key;
+        bgCache = juce::Image (juce::Image::ARGB, juce::roundToInt (getWidth() * scale), juce::roundToInt (getHeight() * scale), true);
+        juce::Graphics bg (bgCache);
+        bg.addTransform (juce::AffineTransform::scale (scale));
+        renderBackground (bg, scale);
+    }
+    g.setOpacity (1.0f);
+    g.drawImage (bgCache, getLocalBounds().toFloat());
+    paintLeds (g);
+}
+
+void VoxEntryEditor::renderBackground (juce::Graphics& g, float)
+{
     const auto& th = lnf.theme;
     auto b = getLocalBounds().toFloat();
 
@@ -318,81 +336,154 @@ void VoxEntryEditor::paint (juce::Graphics& g)
     g.fillAll();
 
     // nebula glows
-    juce::ColourGradient glow1 (th.glow.withAlpha (0.45f), b.getWidth() * 0.78f, 40, th.glow.withAlpha (0.0f), b.getWidth() * 0.78f + 380, 40, true);
+    juce::ColourGradient glow1 (th.glow.withAlpha (0.5f), b.getWidth() * 0.78f, 30, th.glow.withAlpha (0.0f), b.getWidth() * 0.78f + 400, 30, true);
     g.setGradientFill (glow1);
     g.fillRect (b);
-    juce::ColourGradient glow2 (th.accent.withAlpha (0.25f), 60, b.getBottom() - 60, th.accent.withAlpha (0.0f), 420, b.getBottom() - 60, true);
+    juce::ColourGradient glow2 (th.accent.withAlpha (0.3f), 60, b.getBottom() - 40, th.accent.withAlpha (0.0f), 460, b.getBottom() - 40, true);
     g.setGradientFill (glow2);
+    g.fillRect (b);
+    juce::ColourGradient glow3 (th.accent.withAlpha (0.35f), b.getCentreX(), b.getBottom() + 30, th.accent.withAlpha (0.0f), b.getCentreX() + 360, b.getBottom() + 30, true);
+    g.setGradientFill (glow3);
     g.fillRect (b);
 
     juce::Random rng (7);
-    for (int i = 0; i < 110; ++i)
+    for (int i = 0; i < 130; ++i)
     {
         const float x = rng.nextFloat() * b.getWidth(), y = rng.nextFloat() * b.getHeight();
         const float s = 0.8f + rng.nextFloat() * 1.6f;
-        g.setColour (juce::Colours::white.withAlpha (0.08f + rng.nextFloat() * 0.35f));
+        g.setColour (juce::Colours::white.withAlpha (0.08f + rng.nextFloat() * 0.4f));
         g.fillEllipse (x, y, s, s);
     }
 
-    // logo
+    // halo behind the waveform panel and the settings card
+    {
+        juce::Path wp;
+        wp.addRoundedRectangle (wave.getBounds().toFloat().reduced (2.0f), 12.0f);
+        led::glowStroke (g, wp, th.accent.withAlpha (0.95f), 22, 4.0f);
+    }
+    auto card = panels[0]->getBounds().toFloat().expanded (6, 6);
+    {
+        juce::Path cp;
+        cp.addRoundedRectangle (card, 12.0f);
+        led::glowStroke (g, cp, th.accent.withAlpha (0.7f), 16, 3.0f);
+        juce::ColourGradient cf (juce::Colour (0x88000000), card.getX(), card.getY(), th.bgBottom.withAlpha (0.4f), card.getX(), card.getBottom(), false);
+        g.setGradientFill (cf);
+        g.fillRoundedRectangle (card, 12.0f);
+        g.setColour (th.accent.withAlpha (0.7f));
+        g.drawRoundedRectangle (card, 12.0f, 1.2f);
+    }
+
+    // logo: glowing play triangle with an LED level meter inside
     const float lx = 24, ly = 18;
     juce::Path tri;
     tri.addTriangle (lx, ly, lx, ly + 44, lx + 36, ly + 22);
-    g.setColour (th.accent.withAlpha (0.35f));
-    g.strokePath (tri, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    led::glowFill (g, tri, th.accent, 16);
     juce::ColourGradient tg (th.accentHi, lx, ly, th.accent, lx + 36, ly + 44, false);
     g.setGradientFill (tg);
     g.fillPath (tri);
+    g.setColour (juce::Colours::white.withAlpha (0.9f));
+    g.strokePath (tri, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     for (int i = 0; i < 4; ++i)
     {
         const float bh = 8.0f + 6.0f * (float) ((i * 7) % 4);
-        g.setColour (juce::Colours::white.withAlpha (0.85f));
+        g.setColour (juce::Colours::white.withAlpha (0.95f));
         g.fillRoundedRectangle (lx + 6 + i * 5.0f, ly + 22 - bh * 0.5f, 2.5f, bh, 1.0f);
     }
 
-    g.setColour (juce::Colours::white);
-    g.setFont (VoxLookAndFeel::font (32.0f));
-    g.drawText ("V O X   E N T R Y", juce::Rectangle<float> (lx + 50, ly - 2, 400, 34), juce::Justification::centredLeft);
-    g.setColour (th.accentHi.withAlpha (0.85f));
+    // title with neon bloom
+    {
+        juce::GlyphArrangement ga;
+        ga.addLineOfText (VoxLookAndFeel::font (32.0f), "V O X   E N T R Y", lx + 50, ly + 27);
+        juce::Path tp;
+        ga.createPath (tp);
+        led::glowFill (g, tp, th.accent, 12);
+        led::glowFill (g, tp, th.accentHi.withAlpha (0.8f), 4);
+        g.setColour (juce::Colours::white);
+        g.fillPath (tp);
+    }
+    g.setColour (th.accentHi);
     g.setFont (VoxLookAndFeel::font (11.0f));
     const int m = juce::jlimit (0, 3, shownMode);
     g.drawText (kTaglines[m], juce::Rectangle<float> (lx + 52, ly + 32, 400, 16), juce::Justification::centredLeft);
 
-    // header box captions
-    g.setColour (juce::Colours::white.withAlpha (0.6f));
+    // header captions + glowing LED boxes
+    g.setColour (juce::Colours::white.withAlpha (0.65f));
     g.setFont (VoxLookAndFeel::font (10.0f));
     g.drawText ("BPM", bpmLabel.getBounds().translated (0, -16).withHeight (14), juce::Justification::centred);
     g.drawText ("TIME SIG", sigLabel.getBounds().translated (0, -16).withHeight (14), juce::Justification::centred);
-
-    // boxes behind the header labels
     for (auto* l : { (juce::Component*) &bpmLabel, (juce::Component*) &sigLabel })
     {
         if (! l->isVisible()) continue;
         auto r = l->getBounds().toFloat();
-        g.setColour (juce::Colour (0x88000000));
+        led::rimGlow (g, r, 6.0f, th.accent, 1.0f);
+        g.setColour (juce::Colour (0xaa000000));
         g.fillRoundedRectangle (r, 6.0f);
-        g.setColour (th.accent.withAlpha (0.7f));
+        g.setColour (th.accent.withAlpha (0.9f));
         g.drawRoundedRectangle (r, 6.0f, 1.2f);
+        led::streak (g, r.getX() + 6, r.getRight() - 6, r.getY() + 0.5f, th.accentHi, 0.5f, 5.0f);
     }
 
-    // settings divider
-    auto set = panels[0]->getBounds().translated (0, -22).withHeight (16).toFloat();
-    g.setColour (th.accentHi);
-    g.setFont (VoxLookAndFeel::font (12.0f));
-    g.drawText ("SETTINGS", set.withWidth (90), juce::Justification::centredLeft);
-    g.setColour (th.accent.withAlpha (0.4f));
-    g.drawHorizontalLine ((int) set.getCentreY(), set.getX() + 84, set.getRight());
+    // SETTINGS heading with glow (the LED line next to it is animated)
+    {
+        const float y = settingsLineY();
+        juce::GlyphArrangement ga;
+        ga.addLineOfText (VoxLookAndFeel::font (12.0f), "SETTINGS", (float) panels[0]->getX(), y + 4.0f);
+        juce::Path sp;
+        ga.createPath (sp);
+        led::glowFill (g, sp, th.accent, 8);
+        g.setColour (th.accentHi);
+        g.fillPath (sp);
+    }
 
-    // panel card
-    auto card = panels[0]->getBounds().toFloat().expanded (6, 6);
-    g.setColour (juce::Colour (0x55000000));
-    g.fillRoundedRectangle (card, 12.0f);
-    g.setColour (th.accent.withAlpha (0.25f));
-    g.drawRoundedRectangle (card, 12.0f, 1.0f);
-
-    // outer frame
-    g.setColour (th.accent.withAlpha (0.6f));
+    // outer frame with inner LED glow
+    {
+        juce::Path fr;
+        fr.addRoundedRectangle (b.reduced (1.0f), 6.0f);
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (fr);
+        led::glowStroke (g, fr, th.accent, 14, 3.0f);
+    }
+    g.setColour (th.accent.withAlpha (0.9f));
     g.drawRoundedRectangle (b.reduced (1.0f), 6.0f, 1.5f);
+}
+
+juce::Array<juce::Rectangle<int>> VoxEntryEditor::ledAreas() const
+{
+    const int W = getWidth(), H = getHeight();
+    juce::Array<juce::Rectangle<int>> a;
+    a.add ({ 0, 0, W, 12 });
+    a.add ({ 0, wave.getY() - 9, W, 14 });
+    a.add ({ 0, wave.getBottom() - 5, W, 14 });
+    a.add ({ 0, (int) settingsLineY() - 3, W, 14 });
+    a.add ({ 0, H - 12, W, 12 });
+    return a;
+}
+
+void VoxEntryEditor::paintLeds (juce::Graphics& g)
+{
+    const auto& th = lnf.theme;
+    const float W = (float) getWidth(), H = (float) getHeight();
+    const float breath = 0.78f + 0.22f * std::sin (ledPhase * juce::MathConstants<float>::twoPi / 3.0f);
+    const float chase = std::fmod (ledPhase / 3.5f, 1.0f);
+
+    // edges of the window
+    led::streak (g, 50, W - 50, 1.5f, th.accentHi, 1.1f * breath, 12.0f);
+    led::streak (g, W * 0.15f, W * 0.85f, H - 1.5f, th.accentHi, 1.3f * breath, 14.0f);
+
+    // waveform panel edges
+    const auto wb = wave.getBounds().toFloat();
+    led::streak (g, wb.getX() + 40, wb.getRight() - 40, wb.getY() + 2.0f, th.accentHi, 0.9f * breath, 10.0f);
+    led::streak (g, wb.getX() + 80, wb.getRight() - 80, wb.getBottom() - 2.0f, th.accentHi, 0.7f * breath, 10.0f);
+
+    // SETTINGS divider: LED line + running spark
+    const float sy = settingsLineY() + 4.0f;
+    const float sx1 = (float) panels[0]->getX() + 76.0f, sx2 = (float) panels[0]->getRight();
+    led::streak (g, sx1, sx2, sy, th.accentHi, 1.0f * breath, 10.0f);
+    led::spark (g, sx1 + (sx2 - sx1) * chase, sy, th.accentHi, 26.0f, 0.9f);
+
+    // sparks running along the top edge and the waveform's top edge in opposite directions
+    led::spark (g, 50 + (W - 100) * (1.0f - chase), 1.5f, th.accentHi, 30.0f, 0.8f);
+    led::spark (g, wb.getX() + 40 + (wb.getWidth() - 80) * chase, wb.getY() + 2.0f, th.accentHi, 22.0f, 0.7f);
 }
 
 void VoxEntryEditor::resized()
@@ -405,30 +496,30 @@ void VoxEntryEditor::resized()
     sigLabel.setBounds (sigR);
     bpmLabel.setBounds (bpmR);
     bpmSlider.setBounds (bpmR);
-    syncBtn.setBounds (bpmR.translated (-104, 2).withWidth (94).withHeight (26));
+    syncBtn.setBounds (bpmR.translated (-110, -2).withWidth (104).withHeight (34));
 
     // tabs
     int x = 20;
-    for (auto& t : tabs) { t.setBounds (x, 96, 140, 30); x += 146; }
-    viewResultBtn.setBounds (kW - 20 - 80, 96, 80, 30);
-    viewWordBtn.setBounds (kW - 20 - 166, 96, 80, 30);
+    for (auto& t : tabs) { t.setBounds (x, 90, 144, 38); x += 146; }
+    viewResultBtn.setBounds (kW - 20 - 88, 90, 88, 38);
+    viewWordBtn.setBounds (kW - 20 - 178, 90, 88, 38);
 
-    wave.setBounds (20, 134, kW - 40, 206);
+    wave.setBounds (20, 138, kW - 40, 204);
 
-    auto row = juce::Rectangle<int> (20, 352, kW - 40, 46);
-    const int bw = (row.getWidth() - 3 * 12) / 4;
+    auto row = juce::Rectangle<int> (16, 352, kW - 32, 52);
+    const int bw = (row.getWidth() - 3 * 6) / 4;
     for (auto* b : { (juce::Component*) &captureBtn, (juce::Component*) &playWordBtn,
                      (juce::Component*) &previewBtn, (juce::Component*) &dragBtn })
     {
         b->setBounds (row.removeFromLeft (bw));
-        row.removeFromLeft (12);
+        row.removeFromLeft (6);
     }
 
     for (auto& p : panels)
         p->setBounds (26, 436, kW - 52, 124);
 
     statusLabel.setBounds (20, kH - 30, kW - 40 - 130, 22);
-    folderBtn.setBounds (kW - 20 - 124, kH - 32, 124, 26);
+    folderBtn.setBounds (kW - 16 - 132, kH - 36, 132, 32);
     juce::ignoreUnused (r);
 }
 
@@ -489,17 +580,28 @@ void VoxEntryEditor::timerCallback()
     if (captureUi && ! proc.isCapturing())
         toggleCapture();
 
-    captureBtn.icon = proc.isCapturing() ? IconButton::Icon::stop : IconButton::Icon::record;
-    captureBtn.setButtonText (proc.isCapturing() ? "STOP" : "CAPTURE");
-    captureBtn.setToggleState (proc.isCapturing(), juce::dontSendNotification);
-
+    auto setState = [] (IconButton& b, IconButton::Icon icon, const juce::String& text)
+    {
+        if (b.icon != icon || b.getButtonText() != text)
+        {
+            b.icon = icon;
+            b.setButtonText (text);
+            b.repaint();
+        }
+    };
+    const bool capturingNow = proc.isCapturing();
+    setState (captureBtn, capturingNow ? IconButton::Icon::stop : IconButton::Icon::record, capturingNow ? "STOP" : "CAPTURE");
+    captureBtn.setToggleState (capturingNow, juce::dontSendNotification);
     const bool prevPlaying = proc.isPlayingBack() && proc.isPlayingPreview();
-    previewBtn.icon = prevPlaying ? IconButton::Icon::stop : IconButton::Icon::play;
-    previewBtn.setButtonText (prevPlaying ? "STOP" : "PREVIEW");
+    setState (previewBtn, prevPlaying ? IconButton::Icon::stop : IconButton::Icon::play, prevPlaying ? "STOP" : "PREVIEW");
     const bool wordPlaying = proc.isPlayingBack() && ! proc.isPlayingPreview();
-    playWordBtn.icon = wordPlaying ? IconButton::Icon::stop : IconButton::Icon::play;
-    playWordBtn.setButtonText (wordPlaying ? "STOP" : "PLAY WORD");
-    captureBtn.repaint(); previewBtn.repaint(); playWordBtn.repaint();
+    setState (playWordBtn, wordPlaying ? IconButton::Icon::stop : IconButton::Icon::play, wordPlaying ? "STOP" : "PLAY WORD");
+
+    // animate the LED lines (only their thin strips are repainted)
+    ledPhase += 1.0f / 30.0f;
+    if (ledPhase > 1000.0f) ledPhase = 0.0f;
+    for (auto& r : ledAreas())
+        repaint (r);
 
     const int mode = (int) proc.getMode();
     if (mode != shownMode)
@@ -512,8 +614,12 @@ void VoxEntryEditor::timerCallback()
     const bool sync = proc.apvts.getRawParameterValue ("sync")->load() > 0.5f;
     const bool hostHasTempo = proc.hostBpm.load() > 1.0;
     const bool showManual = ! (sync && hostHasTempo);
-    bpmSlider.setVisible (showManual);
-    bpmLabel.setVisible (! showManual);
+    if (bpmSlider.isVisible() != showManual)
+    {
+        bpmSlider.setVisible (showManual);
+        bpmLabel.setVisible (! showManual);
+        repaint();
+    }
     const double bpm = proc.getEffectiveBpm();
     bpmLabel.setText (juce::String (bpm, std::abs (bpm - std::round (bpm)) < 0.01 ? 0 : 1), juce::dontSendNotification);
     sigLabel.setText (juce::String (proc.hostNum.load()) + "/" + juce::String (proc.hostDen.load()), juce::dontSendNotification);
